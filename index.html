@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EcoDrive – Smart Emission Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono:wght@400;700&display=swap');
+
+        :root {
+            --eco-green: #10b981;
+            --eco-glow: rgba(16, 185, 129, 0.3);
+            --danger-red: #ef4444;
+            --warning-yellow: #f59e0b;
+            --map-bg: #0b1120;
+            --map-road: #1e293b;
+            --map-accent: #334155;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #020617;
+            color: #f8fafc;
+            overflow-x: hidden;
+        }
+
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.6);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 1.5rem;
+        }
+
+        /* Speedometer Canvas Styling */
+        #speedometer {
+            filter: drop-shadow(0 0 15px rgba(16, 185, 129, 0.2));
+        }
+
+        /* Map UI Styling */
+        .map-container {
+            position: relative;
+            background-color: var(--map-bg);
+            background-image: 
+                linear-gradient(var(--map-accent) 1px, transparent 1px),
+                linear-gradient(90deg, var(--map-accent) 1px, transparent 1px);
+            background-size: 50px 50px;
+            overflow: hidden;
+            border-radius: 1.5rem;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        .map-overlay-ui {
+            pointer-events: none;
+        }
+
+        .map-overlay-ui > * {
+            pointer-events: auto;
+        }
+
+        .map-route {
+            stroke-dasharray: 1000;
+            stroke-dashoffset: 1000;
+            animation: dash 20s linear infinite;
+        }
+
+        @keyframes dash {
+            to { stroke-dashoffset: 0; }
+        }
+
+        .car-marker {
+            transition: all 0.1s linear;
+        }
+
+        /* Loading Overlay */
+        #loading-screen {
+            position: fixed;
+            inset: 0;
+            z-index: 100;
+            background: #020617;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            transition: opacity 0.8s ease-out;
+        }
+
+        .loader-ring {
+            width: 80px;
+            height: 80px;
+            border: 4px solid #1e293b;
+            border-top: 4px solid var(--eco-green);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .mono { font-family: 'JetBrains+Mono', monospace; }
+        
+        .map-city-block {
+            fill: #111827;
+            stroke: #1e293b;
+            stroke-width: 1;
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8 min-h-screen">
+
+    <!-- Loading Screen -->
+    <div id="loading-screen">
+        <div class="loader-ring mb-4"></div>
+        <h2 class="text-xl font-semibold tracking-widest text-emerald-500 uppercase">EcoDrive Initializing</h2>
+        <p class="text-slate-500 mt-2">Connecting to Vehicle AI Systems...</p>
+    </div>
+
+    <div class="max-w-7xl mx-auto space-y-6">
+        
+        <!-- Header -->
+        <header class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+                <h1 class="text-3xl font-bold tracking-tight">
+                    <i class="fas fa-leaf text-emerald-500 mr-2"></i>EcoDrive
+                    <span class="text-slate-500 font-light text-xl ml-2 hidden md:inline">| Smart Emission Tracker</span>
+                </h1>
+                <p class="text-slate-400 text-sm mt-1">Real-time AI Carbon Monitoring System</p>
+            </div>
+            <div class="flex items-center gap-4 bg-slate-900/50 p-2 px-4 rounded-full border border-slate-800">
+                <div class="flex items-center">
+                    <span class="status-dot w-2 h-2 rounded-full mr-2 bg-emerald-500 shadow-[0_0_8px_#10b981]"></span>
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">System Active</span>
+                </div>
+                <div class="h-4 w-px bg-slate-800"></div>
+                <div class="text-xs mono text-emerald-400" id="current-time">00:00:00</div>
+            </div>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- Left Sidebar: Stats -->
+            <div class="lg:col-span-3 space-y-6">
+                <div class="glass-panel p-6">
+                    <h3 class="text-slate-400 text-xs font-bold uppercase tracking-widest mb-4">Vehicle Data</h3>
+                    <div class="space-y-4">
+                        <div class="flex justify-between items-end">
+                            <span class="text-slate-500 text-sm">Fuel Type</span>
+                            <span class="font-semibold text-emerald-400">Petrol (Euro 6)</span>
+                        </div>
+                        <div class="flex justify-between items-end">
+                            <span class="text-slate-500 text-sm">Distance</span>
+                            <div class="text-right">
+                                <span class="text-2xl font-bold mono" id="stat-distance">0.00</span>
+                                <span class="text-xs text-slate-500 ml-1">km</span>
+                            </div>
+                        </div>
+                        <div class="flex justify-between items-end">
+                            <span class="text-slate-500 text-sm">Acceleration</span>
+                            <div class="text-right">
+                                <span class="text-lg font-bold mono" id="stat-accel">0.0</span>
+                                <span class="text-xs text-slate-500 ml-1">m/s²</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="glass-panel p-6 border-l-4 border-l-emerald-500">
+                    <h3 class="text-slate-400 text-xs font-bold uppercase tracking-widest mb-4">Emissions Portfolio</h3>
+                    <div class="space-y-6">
+                        <div>
+                            <div class="flex justify-between mb-2">
+                                <span class="text-slate-400 text-sm">CO₂ Emitted</span>
+                                <span class="text-emerald-400 font-bold mono" id="stat-total-co2">0.000 kg</span>
+                            </div>
+                            <div class="w-full bg-slate-800 rounded-full h-2">
+                                <div id="co2-progress" class="bg-emerald-500 h-2 rounded-full transition-all duration-500" style="width: 5%"></div>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div class="bg-slate-900/50 p-3 rounded-xl border border-slate-800">
+                                <p class="text-slate-500 text-[10px] uppercase font-bold mb-1">Fuel Used</p>
+                                <p class="text-xl font-bold mono" id="stat-fuel">0.00 <span class="text-xs font-normal opacity-50">L</span></p>
+                            </div>
+                            <div class="bg-slate-900/50 p-3 rounded-xl border border-slate-800">
+                                <p class="text-slate-500 text-[10px] uppercase font-bold mb-1">Impact</p>
+                                <p class="text-xl font-bold mono text-emerald-500" id="stat-co2-rate">0.0 <span class="text-xs font-normal opacity-50">g/s</span></p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="glass-panel p-6 overflow-hidden relative">
+                    <h3 class="text-slate-400 text-xs font-bold uppercase tracking-widest mb-4">Eco Efficiency Score</h3>
+                    <div class="flex items-center justify-center py-4">
+                        <div class="relative">
+                            <svg class="w-32 h-32 transform -rotate-90">
+                                <circle cx="64" cy="64" r="58" stroke="currentColor" stroke-width="8" fill="transparent" class="text-slate-800" />
+                                <circle id="eco-score-circle" cx="64" cy="64" r="58" stroke="currentColor" stroke-width="8" fill="transparent" 
+                                    stroke-dasharray="364.4" stroke-dashoffset="36.4"
+                                    class="text-emerald-500 transition-all duration-1000 ease-out" />
+                            </svg>
+                            <div class="absolute inset-0 flex flex-col items-center justify-center">
+                                <span class="text-3xl font-bold mono" id="stat-eco-score">90</span>
+                                <span class="text-[10px] uppercase font-bold text-slate-500">Score</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Center Content: Dashboard & Google Maps UI -->
+            <div class="lg:col-span-6 space-y-6">
+                
+                <!-- Speedometer -->
+                <div class="glass-panel p-8 flex flex-col items-center justify-center min-h-[380px]">
+                    <div class="relative">
+                        <canvas id="speedometer" width="350" height="280"></canvas>
+                        <div class="absolute bottom-6 left-1/2 -translate-x-1/2 text-center">
+                            <p class="text-6xl font-black mono tracking-tighter" id="digital-speed">0</p>
+                            <p class="text-slate-500 uppercase text-xs font-bold tracking-widest mt-[-8px]">km/h</p>
+                        </div>
+                    </div>
+                    
+                    <div class="flex gap-12 mt-4 w-full justify-center">
+                        <div class="text-center">
+                            <p class="text-[10px] uppercase font-bold text-slate-500">Gear</p>
+                            <p class="text-2xl font-bold mono text-emerald-500" id="gear-indicator">D</p>
+                        </div>
+                        <div class="w-px h-10 bg-slate-800"></div>
+                        <div class="text-center">
+                            <p class="text-[10px] uppercase font-bold text-slate-500">Eco-Level</p>
+                            <p class="text-2xl font-bold mono text-emerald-500" id="emission-level">LOW</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Google Maps Style UI -->
+                <div class="map-container h-[420px] relative shadow-2xl">
+                    <!-- Fake Map Geometry -->
+                    <svg class="absolute inset-0 w-full h-full" viewBox="0 0 800 420" preserveAspectRatio="none">
+                        <!-- City Blocks -->
+                        <rect x="50" y="50" width="100" height="80" class="map-city-block" />
+                        <rect x="200" y="50" width="150" height="80" class="map-city-block" />
+                        <rect x="400" y="50" width="120" height="150" class="map-city-block" />
+                        <rect x="550" y="50" width="200" height="60" class="map-city-block" />
+                        <rect x="50" y="180" width="120" height="100" class="map-city-block" />
+                        <rect x="200" y="180" width="150" height="100" class="map-city-block" />
+                        <rect x="550" y="140" width="120" height="140" class="map-city-block" />
+                        <rect x="50" y="320" width="300" height="60" class="map-city-block" />
+                        <rect x="400" y="240" width="120" height="140" class="map-city-block" />
+                        <rect x="550" y="310" width="200" height="70" class="map-city-block" />
+
+                        <!-- Main Roads -->
+                        <path d="M 0 155 L 800 155" stroke="#1e293b" stroke-width="20" fill="none" />
+                        <path d="M 175 0 L 175 420" stroke="#1e293b" stroke-width="20" fill="none" />
+                        <path d="M 375 0 L 375 420" stroke="#1e293b" stroke-width="20" fill="none" />
+                        <path d="M 535 0 L 535 420" stroke="#1e293b" stroke-width="20" fill="none" />
+                        <path d="M 0 300 L 800 300" stroke="#1e293b" stroke-width="20" fill="none" />
+
+                        <!-- User Route -->
+                        <path id="route-path" d="M 175 420 L 175 300 L 375 300 L 375 155 L 800 155" fill="none" stroke="#10b981" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" class="map-route" />
+                        
+                        <!-- Car Marker -->
+                        <g id="car-marker" class="car-marker">
+                            <circle r="12" fill="#10b981" />
+                            <circle r="22" fill="#10b981" fill-opacity="0.15">
+                                <animate attributeName="r" from="12" to="28" dur="1.2s" repeatCount="indefinite" />
+                                <animate attributeName="opacity" from="0.4" to="0" dur="1.2s" repeatCount="indefinite" />
+                            </circle>
+                            <path d="M -4 -6 L 8 0 L -4 6 Z" fill="white" transform="scale(1)" />
+                        </g>
+                    </svg>
+
+                    <!-- Maps Overlay UI Components -->
+                    <div class="absolute inset-0 p-4 map-overlay-ui flex flex-col pointer-events-none">
+                        <!-- Top Bar: Search -->
+                        <div class="flex justify-between items-start">
+                            <div class="bg-slate-900 shadow-xl border border-slate-700 w-72 p-1.5 rounded-lg flex items-center pointer-events-auto">
+                                <i class="fas fa-bars text-slate-500 px-3"></i>
+                                <input type="text" value="San Francisco, CA" readonly class="bg-transparent text-sm w-full outline-none text-slate-300">
+                                <div class="h-6 w-px bg-slate-700 mx-2"></div>
+                                <i class="fas fa-search text-slate-500 px-3"></i>
+                            </div>
+                            <div class="flex flex-col gap-2 pointer-events-auto">
+                                <button class="w-10 h-10 bg-slate-900 border border-slate-700 rounded-lg flex items-center justify-center text-slate-400 hover:text-white"><i class="fas fa-layer-group"></i></button>
+                            </div>
+                        </div>
+
+                        <!-- Bottom UI: Navigation Info -->
+                        <div class="mt-auto flex justify-between items-end">
+                            <div class="bg-emerald-600 p-4 px-6 rounded-2xl shadow-2xl pointer-events-auto flex items-center gap-4">
+                                <div class="bg-white/20 p-2 rounded-xl">
+                                    <i class="fas fa-turn-up text-white text-xl"></i>
+                                </div>
+                                <div>
+                                    <p class="text-white font-bold text-lg">Turn Right</p>
+                                    <p class="text-emerald-100 text-xs">onto Market Street · 400m</p>
+                                </div>
+                            </div>
+
+                            <div class="flex flex-col gap-2 pointer-events-auto">
+                                <button class="w-10 h-10 bg-slate-900 border border-slate-700 rounded-lg flex items-center justify-center text-slate-400"><i class="fas fa-plus"></i></button>
+                                <button class="w-10 h-10 bg-slate-900 border border-slate-700 rounded-lg flex items-center justify-center text-slate-400"><i class="fas fa-minus"></i></button>
+                                <button class="w-10 h-10 bg-emerald-500 text-white rounded-full flex items-center justify-center shadow-lg shadow-emerald-500/30"><i class="fas fa-location-arrow"></i></button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Sidebar: AI & Recommendations -->
+            <div class="lg:col-span-3 space-y-6">
+                <div class="glass-panel p-6 h-full flex flex-col">
+                    <div class="flex items-center justify-between mb-6">
+                        <h3 class="text-slate-400 text-xs font-bold uppercase tracking-widest">AI Eco-Assistant</h3>
+                        <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-500 text-[10px] font-bold">ONLINE</span>
+                    </div>
+                    
+                    <div id="ai-insight-card" class="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-5 mb-6 transition-all duration-300">
+                        <div class="flex gap-4">
+                            <div class="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center shrink-0 shadow-lg shadow-emerald-500/20">
+                                <i class="fas fa-robot text-slate-900"></i>
+                            </div>
+                            <div>
+                                <h4 class="font-bold text-sm text-emerald-400" id="ai-title">Analyzing Drive...</h4>
+                                <p class="text-xs text-slate-300 leading-relaxed mt-1.5" id="ai-desc">Collecting telematics and emission data for optimization.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="space-y-4">
+                        <h4 class="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Smart Recommendations</h4>
+                        <div id="recommendations-list" class="space-y-3">
+                            <div class="bg-slate-900/40 p-3 rounded-xl border border-slate-800 flex items-start gap-3">
+                                <i class="fas fa-gas-pump text-emerald-500 mt-0.5 text-xs"></i>
+                                <p class="text-xs text-slate-400">Maintain 65 km/h for peak fuel efficiency.</p>
+                            </div>
+                            <div class="bg-slate-900/40 p-3 rounded-xl border border-slate-800 flex items-start gap-3">
+                                <i class="fas fa-wind text-blue-400 mt-0.5 text-xs"></i>
+                                <p class="text-xs text-slate-400">Close windows to reduce drag above 80 km/h.</p>
+                            </div>
+                        </div>
+                        
+                        <div class="p-4 bg-slate-900 rounded-2xl border border-slate-800 mt-4">
+                            <p class="text-[10px] text-slate-500 uppercase font-bold mb-2">Total Carbon Credit</p>
+                            <div class="flex items-center gap-2">
+                                <i class="fas fa-coins text-yellow-500"></i>
+                                <span class="text-xl font-bold mono">1,420 <span class="text-[10px] opacity-50">ECX</span></span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-4 rounded-2xl transition-all text-xs uppercase tracking-widest mt-auto">
+                        Optimization Settings
+                    </button>
+                </div>
+            </div>
+
+        </div>
+
+        <footer class="flex justify-between items-center text-slate-600 text-[10px] uppercase font-bold tracking-[0.2em] pt-4">
+            <div>&copy; 2024 ECODRIVE AI · GOOGLE MAPS POWERED UI</div>
+            <div class="flex gap-6">
+                <span>V2.5-STABLE</span>
+                <span>TELEMETRY ACTIVE</span>
+            </div>
+        </footer>
+    </div>
+
+    <script>
+        const CONFIG = {
+            MILEAGE: 15, // km per Liter
+            CO2_FACTOR: 2.31, // kg CO2 per Liter
+            MAX_SPEED: 120,
+            UPDATE_FREQ: 100, // ms
+            SIM_STEP: 1000 // ms
+        };
+
+        let state = {
+            currentSpeed: 0,
+            targetSpeed: 0,
+            acceleration: 0,
+            distance: 0,
+            totalFuel: 0,
+            totalCO2: 0,
+            ecoScore: 92,
+            gear: 'D',
+            lastUpdate: Date.now()
+        };
+
+        const canvas = document.getElementById('speedometer');
+        const ctx = canvas.getContext('2d');
+        const digitalSpeed = document.getElementById('digital-speed');
+        const statDistance = document.getElementById('stat-distance');
+        const statFuel = document.getElementById('stat-fuel');
+        const statTotalCO2 = document.getElementById('stat-total-co2');
+        const statCO2Rate = document.getElementById('stat-co2-rate');
+        const statEcoScore = document.getElementById('stat-eco-score');
+        const ecoScoreCircle = document.getElementById('eco-score-circle');
+        const emissionLevel = document.getElementById('emission-level');
+        const aiTitle = document.getElementById('ai-title');
+        const aiDesc = document.getElementById('ai-desc');
+        const aiCard = document.getElementById('ai-insight-card');
+        const carMarker = document.getElementById('car-marker');
+        const routePath = document.getElementById('route-path');
+
+        window.onload = () => {
+            setTimeout(() => {
+                document.getElementById('loading-screen').style.opacity = '0';
+                setTimeout(() => document.getElementById('loading-screen').remove(), 800);
+            }, 2000);
+
+            requestAnimationFrame(drawLoop);
+            setInterval(updateSimulation, CONFIG.SIM_STEP);
+            setInterval(updateClock, 1000);
+            generateTargetSpeed();
+        };
+
+        function updateClock() {
+            const now = new Date();
+            document.getElementById('current-time').innerText = now.toTimeString().split(' ')[0];
+        }
+
+        function generateTargetSpeed() {
+            const time = Date.now() / 10000;
+            const phase = Math.floor(time % 4); 
+            
+            if (phase === 0) state.targetSpeed = 40 + Math.random() * 20; // Traffic
+            else if (phase === 1) state.targetSpeed = 70 + Math.random() * 30; // Clear road
+            else if (phase === 2) state.targetSpeed = 20 + Math.random() * 10; // Intersection
+            else state.targetSpeed = 0; // Stop
+            
+            setTimeout(generateTargetSpeed, 4000 + Math.random() * 4000);
+        }
+
+        function updateSimulation() {
+            const now = Date.now();
+            const deltaTime = (now - state.lastUpdate) / 1000;
+            state.lastUpdate = now;
+
+            const speedKps = state.currentSpeed / 3600;
+            const traveled = speedKps * deltaTime;
+            state.distance += traveled;
+
+            const fuelConsumed = traveled / CONFIG.MILEAGE; 
+            state.totalFuel += fuelConsumed;
+            const co2Grams = (fuelConsumed * CONFIG.CO2_FACTOR) * 1000;
+            state.totalCO2 += (co2Grams / 1000);
+
+            statDistance.innerText = state.distance.toFixed(2);
+            statFuel.innerText = state.totalFuel.toFixed(3);
+            statTotalCO2.innerText = state.totalCO2.toFixed(4) + ' kg';
+            statCO2Rate.innerText = (state.currentSpeed > 0) ? (co2Grams / deltaTime).toFixed(1) : "0.0";
+            
+            document.getElementById('stat-accel').innerText = state.acceleration.toFixed(1);
+            document.getElementById('co2-progress').style.width = Math.min(100, (state.totalCO2 * 1000)) + '%';
+
+            updateAIInsights();
+            updateMapPosition();
+        }
+
+        function updateAIInsights() {
+            let scoreChange = 0;
+            
+            if (state.currentSpeed > 90) {
+                aiTitle.innerText = "Speed Warning";
+                aiDesc.innerText = "Efficiency drops significantly over 90 km/h due to air resistance.";
+                aiCard.className = "bg-red-500/10 border border-red-500/20 rounded-2xl p-5 mb-6";
+                emissionLevel.innerText = "HIGH";
+                emissionLevel.className = "text-2xl font-bold mono text-red-500";
+                scoreChange = -0.4;
+            } else if (state.acceleration > 2.0) {
+                aiTitle.innerText = "Hard Acceleration";
+                aiDesc.innerText = "Aggressive throttle input detected. Fuel consumption surged 25%.";
+                aiCard.className = "bg-orange-500/10 border border-orange-500/20 rounded-2xl p-5 mb-6";
+                emissionLevel.innerText = "MID";
+                emissionLevel.className = "text-2xl font-bold mono text-orange-500";
+                scoreChange = -0.3;
+            } else if (state.currentSpeed > 0) {
+                aiTitle.innerText = "Optimal Pace";
+                aiDesc.innerText = "Maintaining steady throttle. This is the peak efficiency zone.";
+                aiCard.className = "bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-5 mb-6";
+                emissionLevel.innerText = "LOW";
+                emissionLevel.className = "text-2xl font-bold mono text-emerald-500";
+                scoreChange = 0.1;
+            } else {
+                aiTitle.innerText = "System Idle";
+                aiDesc.innerText = "Stopped. Carbon footprint is currently zero.";
+                emissionLevel.innerText = "ZERO";
+            }
+
+            state.ecoScore = Math.max(0, Math.min(100, state.ecoScore + scoreChange));
+            statEcoScore.innerText = Math.round(state.ecoScore);
+            ecoScoreCircle.style.strokeDashoffset = 364.4 - (364.4 * (state.ecoScore / 100));
+        }
+
+        function updateMapPosition() {
+            const pathLength = routePath.getTotalLength();
+            // Loop progress based on distance traveled
+            const progress = (state.distance * 300) % pathLength; 
+            const point = routePath.getPointAtLength(progress);
+            const nextPoint = routePath.getPointAtLength((progress + 1) % pathLength);
+            const angle = Math.atan2(nextPoint.y - point.y, nextPoint.x - point.x) * 180 / Math.PI;
+            
+            carMarker.setAttribute('transform', `translate(${point.x}, ${point.y}) rotate(${angle})`);
+        }
+
+        function drawLoop() {
+            const speedDiff = state.targetSpeed - state.currentSpeed;
+            state.acceleration = speedDiff / 15; 
+            state.currentSpeed += state.acceleration;
+            if (state.currentSpeed < 0.1) state.currentSpeed = 0;
+            
+            digitalSpeed.innerText = Math.floor(state.currentSpeed);
+            drawSpeedometer();
+            requestAnimationFrame(drawLoop);
+        }
+
+        function drawSpeedometer() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2 + 30;
+            const radius = 110;
+            const startAngle = 0.75 * Math.PI;
+            const endAngle = 2.25 * Math.PI;
+            
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, radius, startAngle, endAngle);
+            ctx.strokeStyle = '#1e293b';
+            ctx.lineWidth = 12;
+            ctx.lineCap = 'round';
+            ctx.stroke();
+
+            const speedAngle = startAngle + (endAngle - startAngle) * (state.currentSpeed / CONFIG.MAX_SPEED);
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, radius, startAngle, speedAngle);
+            ctx.strokeStyle = '#10b981';
+            ctx.lineWidth = 12;
+            ctx.lineCap = 'round';
+            ctx.stroke();
+
+            // Ticks
+            for (let i = 0; i <= 10; i++) {
+                const angle = startAngle + (endAngle - startAngle) * (i / 10);
+                ctx.beginPath();
+                ctx.moveTo(centerX + Math.cos(angle) * (radius-20), centerY + Math.sin(angle) * (radius-20));
+                ctx.lineTo(centerX + Math.cos(angle) * (radius-10), centerY + Math.sin(angle) * (radius-10));
+                ctx.strokeStyle = i * 12 <= state.currentSpeed ? '#10b981' : '#334155';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+
+            // Needle
+            const needleAngle = startAngle + (endAngle - startAngle) * (state.currentSpeed / CONFIG.MAX_SPEED);
+            ctx.save();
+            ctx.translate(centerX, centerY);
+            ctx.rotate(needleAngle);
+            ctx.beginPath();
+            ctx.moveTo(0, -4);
+            ctx.lineTo(radius - 5, 0);
+            ctx.lineTo(0, 4);
+            ctx.fillStyle = '#fff';
+            ctx.fill();
+            ctx.restore();
+        }
+
+    </script>
+</body>
+</html>
